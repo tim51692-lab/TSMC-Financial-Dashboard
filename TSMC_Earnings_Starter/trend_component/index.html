@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8">
+<style>
+body{margin:0;font:14px system-ui,sans-serif;color:var(--ink,#222)}
+main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:840px){main{grid-template-columns:1fr}}
+section{position:relative;background:var(--bg);border:1px solid #8695a550;border-top:3px solid var(--accent);border-radius:14px;padding:16px;min-width:0}
+h3{font-size:16px;margin:0 0 6px}svg{display:block;width:100%;height:210px}
+text{fill:currentColor;font:12px system-ui}g[role=button]{cursor:pointer}
+g:focus-visible rect{stroke:currentColor;stroke-width:2}
+.selection{margin:0;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+output{position:absolute;top:68px;background:var(--ink);color:var(--bg);border-radius:6px;padding:5px 9px;pointer-events:none;font-size:13px}
+</style>
+<main></main>
+<script>
+const main=document.querySelector("main");
+const send=(type,fields={})=>parent.postMessage({isStreamlitMessage:true,type:"streamlit:"+type,...fields},"*");
+function element(tag,attrs,parentEl){
+  const node=document.createElementNS("http://www.w3.org/2000/svg",tag);
+  for(const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+  parentEl.append(node); return node;
+}
+function draw({points,selected},theme){
+  const focused=document.activeElement?.getAttribute("data-point");
+  document.body.style.setProperty("--ink",theme?.textColor || "#222");
+  document.body.style.setProperty("--bg",theme?.backgroundColor || "white");
+  main.replaceChildren();
+  const height=210;
+  const bottom=height-52;
+  for(const [key,title,color,unit] of [
+    ["revenue","營收（十億美元）",theme?.base==="dark"?"#93bfea":"#355f89","十億美元"],
+    ["gross","毛利率（%）",theme?.base==="dark"?"#86c7b0":"#387764","%"],
+    ["operating","營業利益率（%）",theme?.base==="dark"?"#b0b8d7":"#606785","%"]
+  ]){
+    const panel=document.createElement("section"), heading=document.createElement("h3");
+    panel.style.setProperty("--accent",color);
+    heading.textContent=title;panel.append(heading);main.append(panel);
+    const current=points.find(p=>p.id===selected);
+    const summary=document.createElement("p");summary.className="selection";
+    summary.textContent=current ? current.label+" · "+(current[key]==null?"未擷取":current[key]+" "+unit) : "";
+    panel.append(summary);
+    const svg=element("svg",{"aria-label":title},panel);
+    const width=Math.max(180,svg.clientWidth);
+    svg.setAttribute("viewBox",`0 0 ${width} ${height}`);
+    const tooltip=document.createElement("output");
+    tooltip.hidden=true;panel.append(tooltip);
+    const values=points.map(p=>p[key]).filter(v=>v!==null);
+    if(!values.length){element("text",{x:10,y:70},svg).textContent="各季均未擷取此指標";continue}
+    const lo=Math.floor(Math.min(...values)/5)*5, hi=Math.max(lo+5,Math.ceil(Math.max(...values)/5)*5);
+    const span=points.at(-1).id-points[0].id;
+    const step=(width-62)/Math.max(1,span);
+    const x=p=>span===0?width/2:40+step*(p.id-points[0].id);
+    const y=v=>bottom-(bottom-44)*(v-lo)/(hi-lo);
+    if(current){
+      const band=Math.min(32,step);
+      element("rect",{x:x(current)-band/2,y:18,width:band,height:bottom-13,rx:4,fill:color,opacity:.11},svg);
+    }
+    for(const v of [lo,(lo+hi)/2,hi]){
+      element("line",{x1:37,x2:width-15,y1:y(v),y2:y(v),stroke:"#94a3b877"},svg);
+      element("text",{x:32,y:y(v)+4,"text-anchor":"end"},svg).textContent=v+(unit==="%"?"%":"");
+    }
+    let prev=null;
+    for(const p of points){
+      if(p[key]===null){prev=null;continue}
+      if(prev && prev.id===p.id-1)element("line",{x1:x(prev),y1:y(prev[key]),x2:x(p),y2:y(p[key]),stroke:color,"stroke-width":2},svg);
+      prev=p;
+    }
+    for(const p of points){
+      const hasValue=p[key]!==null;
+      const label=p.label+" · "+(hasValue?p[key]+" "+unit:"未擷取");
+      const g=element("g",{role:"button",tabindex:0,"data-point":key+"-"+p.id,"aria-label":label,"aria-pressed":p.id===selected},svg);
+      const hitWidth=Math.min(40,step);
+      element("rect",{x:x(p)-hitWidth/2,y:18,width:hitWidth,height:height-20,fill:"transparent"},g);
+      if(p.id===selected){
+        element("line",{x1:x(p),x2:x(p),y1:35,y2:bottom+4,stroke:color,"stroke-dasharray":"3 4"},g);
+        if(hasValue)element("circle",{cx:x(p),cy:y(p[key]),r:10,fill:"none",stroke:color,"stroke-width":2},g);
+      }
+      if(hasValue)element("circle",{cx:x(p),cy:y(p[key]),r:p.id===selected?6:4,fill:color,stroke:"white","stroke-width":1.5},g);
+      if(hasValue && p.id===selected)element("text",{x:x(p),y:y(p[key])-15,"text-anchor":"middle"},g).textContent=p[key];
+      const [year,q]=p.label.split(" ");
+      if((p.id-points[0].id)%Math.max(1,Math.ceil(36/step))===0){
+        element("text",{x:x(p),y:bottom+23,"text-anchor":"middle"},g).textContent=q;
+        element("text",{x:x(p),y:bottom+41,"text-anchor":"middle"},g).textContent=year;
+      }
+      const showTooltip=()=>{
+        tooltip.textContent=label;tooltip.hidden=false;
+        const center=svg.getBoundingClientRect().left-panel.getBoundingClientRect().left+x(p);
+        tooltip.style.left=Math.max(6,Math.min(center-tooltip.offsetWidth/2,panel.clientWidth-tooltip.offsetWidth-6))+"px";
+      };
+      g.onmouseenter=g.onfocus=showTooltip;
+      g.onmouseleave=g.onblur=()=>{tooltip.hidden=true};
+      const choose=()=>send("setComponentValue",{value:{period:p.id,click:Date.now()},dataType:"json"});
+      g.onclick=choose;g.onkeydown=e=>{if(["Enter"," "].includes(e.key)){e.preventDefault();choose()}};
+      g.onpointerdown=e=>{if(e.pointerType==="touch")showTooltip()};
+      if(g.getAttribute("data-point")===focused)g.focus({preventScroll:true});
+    }
+  }
+}
+let lastRender;
+addEventListener("message",e=>{if(e.source===parent && e.data.type==="streamlit:render"){lastRender=e.data;draw(lastRender.args,lastRender.theme)}});
+addEventListener("resize",()=>{if(lastRender && main.clientWidth!==lastWidth){lastWidth=main.clientWidth;draw(lastRender.args,lastRender.theme)}});
+let lastWidth=main.clientWidth;
+new ResizeObserver(()=>send("setFrameHeight",{height:Math.ceil(main.getBoundingClientRect().height)+2})).observe(main);
+send("componentReady",{apiVersion:1});
+</script></html>
